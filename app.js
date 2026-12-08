@@ -26,8 +26,28 @@ main.innerHTML = CFG.sections.map((s, i) => `
   </section>`).join('');
 
 // ---------- lecture ----------
+// Une vidéo préchargée par bouton : au toucher, elle part directement en plein écran natif
+// (sur la TV en HDMI : image 16/9 plein écran, sans l'heure ni le bouton Fermer).
 const player = document.getElementById('player');
 const video = document.getElementById('video');
+const pre = document.createElement('div');
+pre.style.cssText = 'position:fixed;left:-10px;top:-10px;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none';
+document.body.appendChild(pre);
+const natives = {};
+function nativeFor(url) {
+  if (natives[url]) return natives[url];
+  const v = document.createElement('video');
+  v.preload = 'metadata'; v.controls = true; v.setAttribute('playsinline', '');
+  v.src = url;
+  const done = () => { try { v.pause(); v.currentTime = 0; } catch (e) {} };
+  v.addEventListener('webkitendfullscreen', done);
+  v.addEventListener('ended', () => { try { v.webkitExitFullscreen && v.webkitExitFullscreen(); } catch (e) {} done(); });
+  pre.appendChild(v); v.load();
+  return (natives[url] = v);
+}
+function preloadAll() {
+  CFG.sections.forEach(s => Object.values(s.videos).filter(Boolean).forEach(nativeFor));
+}
 function stop() {
   video.pause(); video.removeAttribute('src'); video.load();
   player.classList.remove('on');
@@ -35,17 +55,21 @@ function stop() {
 main.addEventListener('click', e => {
   const b = e.target.closest('.lang'); if (!b || b.disabled) return;
   const url = CFG.sections[b.dataset.s].videos[b.dataset.l];
+  const v = nativeFor(url);
+  if (v.readyState >= 1 && v.webkitEnterFullscreen) {
+    try { v.currentTime = 0; } catch (err) {}
+    v.play().catch(() => {});
+    try { v.webkitEnterFullscreen(); return; } catch (err) { v.pause(); }
+  }
+  // secours : lecteur de l'appli
   video.src = url;
   player.classList.add('on');
   video.play().catch(() => {});
-  try { video.webkitEnterFullscreen && video.webkitEnterFullscreen(); } catch (err) {}
 });
 video.addEventListener('ended', () => {
-  try { video.webkitExitFullscreen && video.webkitExitFullscreen(); } catch (err) {}
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   stop();
 });
-video.addEventListener('webkitendfullscreen', () => { if (!video.ended) stop(); });
 document.getElementById('close').addEventListener('click', stop);
 
 // ---------- vidéos gardées sur l'iPad ----------
@@ -97,5 +121,5 @@ async function download() {
 btn.addEventListener('click', download);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-check().then(ok => { if (!ok) download(); });
+check().then(ok => { if (ok) preloadAll(); else download().then(preloadAll); });
 }
